@@ -16,7 +16,14 @@
 //     HUD effects
 //       84 / 85  Fill toward the turn       hud_fill (hud.h): the maneuver fills with the effect colour over the last 300 m
 //       88 / 89  Blink near the turn        hud_blink: it blinks route colour <-> effect colour in the last fifth
-//       Effect colour                       96-98 / 99-101: Orange / Grey / White = hud_colour 5 / 3 / 4 (F54 palette at night)
+//       Effect colour                       96-98 / 99-101: Orange / Grey / Black = hud_colour 5 / 3 / 9 (docs/HUD_COLOURS.md)
+//       108 / 109 HUD debug log
+//     120 > Car and HUD type (main menu, 1.4.2) 124-128 / 129-133: Automatic / BMW 6WA cluster / BMW 6WB cluster / BMW 6WB cluster + HUD /
+//                                           MINI = hud_car auto / 6wa / 6wb / 6wb_hud / mini (1.4.0; hud.h readCar: the layout, the
+//                                           picture box and the windscreen-HUD copies chosen instead of detected)
+//     144        Restart CarPlay            1.4.3 (1.4.1 / 1.4.2: Restart head unit, a reboot): main menu, under Car and HUD type (1.4.4), both menus;
+//                                           NBT-AAD's process restart aimed at CarPlay (cprestart.h): mm-ipod stopped, Connectivity starts
+//                                           a fresh CarPlay session
 //     iDrive control
 //       6 / 17   Enable knob tilts          carplay_tilt patch (src/tilt_006.json) in the HMI's memory
 //       Touchpad
@@ -53,6 +60,8 @@ int pathmgr_unlink(const char *path);
 int chmod(const char *, unsigned);
 int spawnl(int, const char *, const char *, ...);
 char *getenv(const char *);
+long lseek(int, long, int);
+int rename(const char *, const char *);
 }
 #define O_WRONLY 1
 #define O_CREAT  0x100
@@ -110,6 +119,7 @@ public:
             const Bundle &params, const Bundle &config);              // _ZN3bmw9PluginAppC1E...
   void addHandler(unsigned actionId, const ActionDelegate &handler);  // _ZN3bmw9PluginApp10addHandlerEjRK...
   void updateModel(unsigned modelId, bool value);                     // _ZN3bmw9PluginApp11updateModelEjb
+  void triggerEvent(unsigned eventId);                                // _ZN3bmw9PluginApp12triggerEventEj
   bool onInit();                                                      // _ZN3bmw9PluginApp6onInitEv (base)
   unsigned char m_storage[0x200];
 };
@@ -237,22 +247,69 @@ int sensLevel(u32 mm) {
   return mm < 138 ? 0 : mm < 213 ? 1 : 2;
 }  // a hand-written value shows as the nearest level
 
-// "HUD effects > Effect colour": radio buttons for hud_colour, the fill / blink colour index (hud.h); F54 palette at night
-// (hud_probe.sh colours, 2026-11-13): 5 orange, 3 grey, 4 white (the route's own colour)
+// "HUD effects > Effect colour": radio buttons for hud_colour, the fill / blink colour index (hud.h). What each index looks like on
+// every cluster, day and night: docs/HUD_COLOURS.md. Black 9 (1.5.2) replaced White 4, the route's own index, which never showed;
+// a hud_colour of 4 left from before counts as Black (here and in hud.h).
 struct Colour {
   unsigned action, model;
   u32 index;
   const char *label;
   int pad;
 };
-const Colour kColours[3] = { { 96, 99, 5, "Orange", 0 }, { 97, 100, 3, "Grey", 0 }, { 98, 101, 4, "White", 0 } };
+const Colour kColours[3] = { { 96, 99, 5, "Orange", 0 }, { 97, 100, 3, "Grey", 0 }, { 98, 101, 9, "Black", 0 } };
 const char *const kHudColour = "/var/opt/hmi/data/rw/carplaymenu/hud_colour";
 int colourLevel() {
   u32 c = flagNum(kHudColour, 5, 0, 31);
+  if (c == 4)
+    c = 9;  // White before 1.5.2
   for (int k = 0; k < 3; k++)
     if (kColours[k].index == c)
       return k;
   return -1;
+}
+
+// "Car and HUD type" (1.4.0; in the main menu since 1.4.2): radio buttons for hud_car, which hud.h reads when it starts (readCar). The words and
+// what each sets are in hud.h; Automatic keeps the detection.
+struct CarType {
+  unsigned action, model;
+  const char *word, *label;
+};
+// 1.5.0 (issue #1, BMW F06 with a 6WB and a windscreen HUD: "HUD only or 6WB only?"): "BMW 6WB, HUD only" draws on 82/02 alone
+const int kCarN = 6;
+const CarType kCars[kCarN] = { { 124, 129, "auto", "Automatic" },
+                               { 125, 130, "6wa", "BMW 6WA cluster" },
+                               { 126, 131, "6wb", "BMW 6WB cluster" },
+                               { 127, 132, "6wb_hud", "BMW 6WB cluster + HUD" },
+                               { 147, 148, "hud_only", "BMW 6WB, HUD only" },
+                               { 128, 133, "mini", "MINI" } };
+const char *const kHudCar = "/var/opt/hmi/data/rw/carplaymenu/hud_car";
+// the radio button for the word in hud_car (no file or a word it does not know: Automatic)
+int carLevel() {
+  char w[16] = { 0 };
+  int fd = open(kHudCar, 0);
+  if (fd < 0)
+    return 0;
+  long n = read(fd, w, sizeof w - 1);
+  close(fd);
+  if (n < 0)
+    n = 0;
+  w[n] = 0;
+  for (long i = 0; i < n; i++) {
+    if (w[i] >= 'A' && w[i] <= 'Z')
+      w[i] = (char)(w[i] - 'A' + 'a');
+    if (w[i] == '-')
+      w[i] = '_';
+    if (w[i] == '\n' || w[i] == '\r' || w[i] == ' ')
+      w[i] = 0;
+  }
+  for (int k = kCarN - 1; k > 0; k--) {
+    const char *a = w, *b = kCars[k].word;
+    while (*b && *a == *b)
+      a++, b++;
+    if (!*b && !*a)
+      return k;
+  }
+  return 0;
 }
 
 void optPath(int i, char *buf, unsigned cap) {
@@ -296,7 +353,7 @@ void loadOptions() {
 struct Word {
   u32 addr, orig, neu;
 };
-// kTilt006 / kTilt1703 / kTilt1607: generated by build.sh from src/tilt_006.json, src/tilt_1703.json and src/tilt_1607.json
+// kTilt006 / kTilt1703 / kTilt1607 / kTilt1811 / kTilt1903 / kTilt1807 / kTilt1803i: generated by build.sh from src/tilt_*.json
 #include "out/tilt.inc"
 // "Full-screen CarPlay" without the CARPLAY_FULLSCREEN coding. With it, variant 0x9C71 is set and CCarPlayActivity keeps it at +0x108
 // (in the constructors, 0x43cd5c / 0x43ce68); with the flag it hides the side panel and sets IsCarPlayFullscreen in state 74001, which
@@ -312,6 +369,54 @@ const Word kFsCode[] = {
   { 0x43e4d0, 0xe5d43108, 0xe3a03001 },
   { 0x43e974, 0xe5d43108, 0xe3a03001 },
   { 0x43c0c0, 0xe12fff33, 0xe3a00001 },  // isVariantSet(0x9C71): blx r3 -> mov r0, #1
+};
+// The same seven places in ID5_1903-490-1837J Build 41 (issue #10): the getters, the reads in CCarPlayActivity and the variant query
+// (movw r1, #0x9c71 before it). The fifth read is ldrb r3, [r5, #0x108] (the activity in r5, 006: r4), which is why the installer's
+// scan (window f5) does not find the flag code in this build; mapped by hand from the stock file (sha256 027cf939...).
+const Word kFsCode1903[] = {
+  { 0x44d0dc, 0xe5d00108, 0xe3a00001 },  // ldrb r0, [r0, #0x108] -> mov r0, #1
+  { 0x44d0f8, 0xe5d00108, 0xe3a00001 },
+  { 0x44defc, 0xe5d43108, 0xe3a03001 },  // ldrb r3, [r4, #0x108] -> mov r3, #1
+  { 0x44e770, 0xe5d43108, 0xe3a03001 },
+  { 0x44fa40, 0xe5d53108, 0xe3a03001 },  // ldrb r3, [r5, #0x108] -> mov r3, #1
+  { 0x44fee8, 0xe5d43108, 0xe3a03001 },
+  { 0x44d5d0, 0xe12fff33, 0xe3a00001 },  // isVariantSet(0x9C71): blx r3 -> mov r0, #1
+};
+// The same seven places in ID5_1807-490-1809H Build 29 (BMW F11 retrofit, ghackt/Carplay-advanced-installer issue #2): 006_017_006's
+// code moved by 0x2f28 (the last two reads by 0x2f40), all found by the installer's scan (f1..f7) and checked against the stock file
+// (sha256 5e74cde5...); the variant query follows movw r1, #0x9c71 as in 006.
+const Word kFsCode1807[] = {
+  { 0x43eb08, 0xe5d00108, 0xe3a00001 },  // ldrb r0, [r0, #0x108] -> mov r0, #1
+  { 0x43eb24, 0xe5d00108, 0xe3a00001 },
+  { 0x43f914, 0xe5d43108, 0xe3a03001 },  // ldrb r3, [r4, #0x108] -> mov r3, #1
+  { 0x440118, 0xe5d43108, 0xe3a03001 },
+  { 0x441410, 0xe5d43108, 0xe3a03001 },
+  { 0x4418b4, 0xe5d43108, 0xe3a03001 },
+  { 0x43efe8, 0xe12fff33, 0xe3a00001 },  // isVariantSet(0x9C71): blx r3 -> mov r0, #1
+};
+// The same seven places in ID5_1803-510-1749I Build 66 (BMW F30 335d, issue #22): the installer's HMI scan of the car's own
+// HmiMain3D (sha256 084d0d32..., scan 2d921287...), with which the full install ran in that car (full screen, tilts, touchpad).
+const Word kFsCode1803i[] = {
+  { 0x43bc38, 0xe5d00108, 0xe3a00001 },  // ldrb r0, [r0, #0x108] -> mov r0, #1
+  { 0x43bc54, 0xe5d00108, 0xe3a00001 },
+  { 0x43ca44, 0xe5d43108, 0xe3a03001 },  // ldrb r3, [r4, #0x108] -> mov r3, #1
+  { 0x43d248, 0xe5d43108, 0xe3a03001 },
+  { 0x43e528, 0xe5d43108, 0xe3a03001 },
+  { 0x43e9cc, 0xe5d43108, 0xe3a03001 },
+  { 0x43c118, 0xe12fff33, 0xe3a00001 },  // isVariantSet(0x9C71): blx r3 -> mov r0, #1
+};
+// clang-format on
+
+// ID5_1811-490-1827D Build 34: the CARPLAY_FULLSCREEN flag reads, forced on (read from the car; same six ldrb + the variant query).
+// clang-format off
+const Word kFsCode1811[] = {
+  { 0x4427d8, 0xe5d00108, 0xe3a00001 },  // ldrb r0, [r0, #0x108] -> mov r0, #1
+  { 0x4427f4, 0xe5d00108, 0xe3a00001 },
+  { 0x4435e4, 0xe5d43108, 0xe3a03001 },  // ldrb r3, [r4, #0x108] -> mov r3, #1
+  { 0x443de8, 0xe5d43108, 0xe3a03001 },
+  { 0x4450e0, 0xe5d43108, 0xe3a03001 },
+  { 0x445584, 0xe5d43108, 0xe3a03001 },
+  { 0x442cb8, 0xe12fff33, 0xe3a00001 },  // isVariantSet(0x9C71): blx r3 -> mov r0, #1
 };
 // clang-format on
 
@@ -329,9 +434,28 @@ const Word kFsCode[] = {
 //                the send), but takes the same CTouchData (list +8/+0xc, origin +0x1c, 10-byte fingers) and has the same entry.
 //                handleControllerInput 0x8b568c is 1703's code; the proxies of *(activity + 0xb0) sit 0xfc lower (controller +0x4d64,
 //                playback +0x51b4, touchpad +0x4dd0, touchscreen +0x4e3c); the two send functions (0x1ec2a24 controller, 0x1ec2984
-//                playback) are 0xa0 apart as in 1703 and serialise the same fields. No CARPLAY_FULLSCREEN flag; the layouts (common
-//                202 KB, MINI 17 KB) are an older format without LT_State_CarPlay or IsCarPlayFullscreen, so "Full-screen CarPlay" is
-//                not available (pbw 0): neither the layout nor carplay.ini is changed.
+//                playback) are 0xa0 apart as in 1703 and serialise the same fields. No CARPLAY_FULLSCREEN flag. Its common layout
+//                (202 KB) names everything by index (no LT_State_CarPlay string): pbw::patchCommon1607 widens the CarPlay state
+//                (index 21238) as patchCommon1703 does (pbwBmw 3; tested in a BMW F20, 1.2.12), carplay.ini to 1440 / 1280. Its MINI
+//                layout (17 KB) has no such state: a MINI of this build keeps the option off (pbw 0).
+//   1903         ID5_1903-490-1837J Build 41 (NBTevo_ID5_1903_Release, head unit NBTevo_Q18491I; BMW F25 X3 issue #9, BMW F36 issue #10).
+//                Found by the installer's scan and checked by hand against the stock HmiMain3D (sha256 027cf939...): handleTouchInput
+//                0x44d53c and handleControllerInput 0x44e644 are 006's code (CTouchData +4/+8, origin +0x18), the proxies are 006's
+//                (+0x4e60, +0x52b0), the send functions 0x2137d88 / 0x2137ce8; the controller send keeps "pressed" in r7 (tilt_1903.json).
+//                It has 006's CARPLAY_FULLSCREEN flag (+0x108, kFsCode1903). Its common layout names its operands with strings (as
+//                1703) but is already keyed on IsCarPlayFullscreen like 006's (pbw::hasFullscreenNamed): the flag is all it takes.
+//   1807         ID5_1807-490-1809H Build 29 (NBTevo_ID5_1807_Release; BMW F11 NBT Evo retrofit, 6WB cluster with HUD;
+//                ghackt/Carplay-advanced-installer issue #2). The installer's scan finds every place; checked by hand against the stock
+//                HmiMain3D (sha256 5e74cde5...): handleTouchInput 0x43ef54 and handleControllerInput are 006_017_006's code moved by
+//                0x2f28 (CTouchData +4/+8, time +0x14, origin +0x18; proxies +0x4e60 / +0x52b0), the send functions 0x1fd9fe4 /
+//                0x1fd9f44 (0xa0 apart, the hook prologue push {r4-r8,fp,lr}; add fp,sp,#0x18 checked); "pressed" in r7 as in 1903
+//                (tilt_1807.json). 006's CARPLAY_FULLSCREEN flag (+0x108, kFsCode1807). Its layouts and carplay.ini were not seen:
+//                pbw 1 / pbwBmw 1 as 006 (the layout is checked, nothing written if it is not keyed on IsCarPlayFullscreen), ini 1
+//                (iniwide.h only rewrites the narrow 900_540 / 800_480 sections and writes nothing if they are not there).
+//   1803i        ID5_1803-510-1749I Build 66 (NBTevo_N18032I, 006_016_002; BMW F30 335d, issue #22): the installer's HMI scan of the car's
+//                own HmiMain3D (sha256 084d0d32...), every value as the scan found it and as the full install ran in the car (full screen,
+//                knob tilts, touchpad, onInit OK): 006_017_006's code ("pressed" in r8, CTouchData +4/+8, time +0x14, origin +0x18,
+//                proxies +0x4e60 / +0x52b0) at its own addresses, its CARPLAY_FULLSCREEN flag (kFsCode1803i).
 struct Build {
   const char *id, *tag;
   u32 touchFn, ctlSetFn, ctlProxy, playFn, playObj;  // see the touchpad hook below
@@ -341,8 +465,9 @@ struct Build {
   const Word *fs;
   u32 fsN;     // CARPLAY_FULLSCREEN flag reads forced on (0 = no flag)
   u32 pbw;     // MINI layout: 1 = pbw::patch (006, IsCarPlayFullscreen ?), 2 = pbw::patchFixed
-  u32 pbwBmw;  // common layout (BMW): 1 = already "IsCarPlayFullscreen ? screenW" (pbw::hasFullscreen006, nothing written),
-               // 2 = pbw::patchCommon1703
+  u32 pbwBmw;  // common layout (BMW): 1 = already "IsCarPlayFullscreen ? screenW" (pbw::hasFullscreen006 / hasFullscreenNamed,
+               // nothing written),
+               // 2 = pbw::patchCommon1703, 3 = pbw::patchCommon1607 (names as indices)
   u32 ini;     // 1 = carplay.ini full width too (iniwide.h: 1184 on the MINI, 1440 / 1280 on a BMW); 0 = layout only
 };
 // clang-format off
@@ -359,12 +484,37 @@ const Build kBuilds[] = {
     /* tilt */ kTilt1703, sizeof kTilt1703 / sizeof kTilt1703[0],
     /* fs */   0, 0,                      // no CARPLAY_FULLSCREEN flag in this build
     /* pbw, pbwBmw, ini */ 2, 2, 1 },     // ini 1: the iPhone renders 1184 wide in the car (2026-11-12); 1180 kept it at "connecting"
+  { "ID5_1811-490-1827D Build 34", "1811-490",
+    /* touchFn, ctlSetFn, ctlProxy, playFn, playObj */ 0x442c24, 0x1fec17c, 0x4e60, 0x1fec0dc, 0x52b0,
+    /* tdFirst, tdEnd, tdTime, tdOrigin */             4, 8, 0x14, 0x18,   // CTouchData like 006; pressed reg r7 (handled in tilt words)
+    /* tilt */ kTilt1811, sizeof kTilt1811 / sizeof kTilt1811[0],
+    /* fs */   kFsCode1811, sizeof kFsCode1811 / sizeof kFsCode1811[0],
+    /* pbw, pbwBmw, ini */ 1, 1, 1 },
   { "ID5_1607-490-1610T Build 153", "1607-490 Build 153",
     /* touchFn, ctlSetFn, ctlProxy, playFn, playObj */ 0x8b4d24, 0x1ec2a24, 0x4d64, 0x1ec2984, 0x51b4,
     /* tdFirst, tdEnd, tdTime, tdOrigin */             8, 0xc, 0x18, 0x1c,
     /* tilt */ kTilt1607, sizeof kTilt1607 / sizeof kTilt1607[0],
     /* fs */   0, 0,                      // no CARPLAY_FULLSCREEN flag in this build
-    /* pbw, pbwBmw, ini */ 0, 0, 0 },     // layouts in an older format (no LT_State_CarPlay): no full screen yet
+    /* pbw, pbwBmw, ini */ 0, 3, 1 },     // common layout by index (patchCommon1607); the MINI layout has no CarPlay state
+  { "ID5_1903-490-1837J Build 41", "1903-490 Build 41",
+    /* touchFn, ctlSetFn, ctlProxy, playFn, playObj */ 0x44d53c, 0x2137d88, 0x4e60, 0x2137ce8, 0x52b0,
+    /* tdFirst, tdEnd, tdTime, tdOrigin */             4, 8, 0x14, 0x18,
+    /* tilt */ kTilt1903, sizeof kTilt1903 / sizeof kTilt1903[0],
+    /* fs */   kFsCode1903, sizeof kFsCode1903 / sizeof kFsCode1903[0],
+    /* pbw, pbwBmw, ini */ 1, 1, 0 },     // common layout keyed on IsCarPlayFullscreen (checked, nothing written); MINI: not seen;
+                                          // ini 0: its carplay.ini is already 1440 / 1280 wide in every section (as 007's)
+  { "ID5_1807-490-1809H Build 29", "1807-490 Build 29",
+    /* touchFn, ctlSetFn, ctlProxy, playFn, playObj */ 0x43ef54, 0x1fd9fe4, 0x4e60, 0x1fd9f44, 0x52b0,
+    /* tdFirst, tdEnd, tdTime, tdOrigin */             4, 8, 0x14, 0x18,
+    /* tilt */ kTilt1807, sizeof kTilt1807 / sizeof kTilt1807[0],
+    /* fs */   kFsCode1807, sizeof kFsCode1807 / sizeof kFsCode1807[0],
+    /* pbw, pbwBmw, ini */ 1, 1, 1 },     // as 006_017_006, whose code it is
+  { "ID5_1803-510-1749I Build 66", "1803-510 Build 66",
+    /* touchFn, ctlSetFn, ctlProxy, playFn, playObj */ 0x43c084, 0x1fd081c, 0x4e60, 0x1fd077c, 0x52b0,
+    /* tdFirst, tdEnd, tdTime, tdOrigin */             4, 8, 0x14, 0x18,
+    /* tilt */ kTilt1803i, sizeof kTilt1803i / sizeof kTilt1803i[0],
+    /* fs */   kFsCode1803i, sizeof kFsCode1803i / sizeof kFsCode1803i[0],
+    /* pbw, pbwBmw, ini */ 1, 1, 1 },     // the scan's values, as the car ran them (issue #22)
 };
 // clang-format on
 const Build *g_build;  // 0 = unknown build: menu only, nothing is written into the HMI
@@ -994,6 +1144,7 @@ bool installTouchHook() {
 #include "pbwpatch.h"
 #include "iniwide.h"
 #include "hud.h"
+#include "cprestart.h"
 namespace {
 
 bool touchAny() {
@@ -1264,15 +1415,15 @@ bool fullscreenLayout() {
       logLine(mini ? "CarPlayMenu: fullscreen: MINI layout not found" : "CarPlayMenu: fullscreen: common layout not found");
       return false;
     }
-    const u32 cap = mini ? 256 * 1024 : 1024 * 1024;  // the common layout: 223 KB (006), 429 KB (1703)
+    const u32 cap = mini ? 256 * 1024 : 1024 * 1024;  // the common layout: 223 KB (006), 429 KB (1703), 453 KB (1903)
     u8 *b = (u8 *)malloc(cap), *o = (u8 *)malloc(cap + 256);
     u32 n = 0;
     long r;
     while (b && o && n < cap && (r = read(fd, b + n, cap - n)) > 0)
       n += (u32)r;
     close(fd);
-    if (!mini && kind == 1) {  // 006: the HMI's own full-width slot, nothing to write
-      bool ok = b && o && n < cap && pbw::hasFullscreen006(b, n);
+    if (!mini && kind == 1) {  // 006 / 1903: the HMI's own full-width slot, nothing to write
+      bool ok = b && o && n < cap && (pbw::hasFullscreen006(b, n) || pbw::hasFullscreenNamed(b, n));
       free(b);
       free(o);
       unlink(fs);
@@ -1280,7 +1431,7 @@ bool fullscreenLayout() {
                  : "CarPlayMenu: fullscreen: not the common iDrive 5 layout of this HMI build, nothing changed");
       return ok;
     }
-    u32 m = (b && o && n < cap) ? (!mini       ? pbw::patchCommon1703(b, n, o)
+    u32 m = (b && o && n < cap) ? (!mini       ? (kind == 3 ? pbw::patchCommon1607(b, n, o) : pbw::patchCommon1703(b, n, o))
                                    : kind == 2 ? pbw::patchFixed(b, n, o)
                                                : pbw::patch(b, n, o))
                                 : 0;
@@ -1291,12 +1442,16 @@ bool fullscreenLayout() {
       if (w >= 0)
         close(w);
     }
+    // a layout keyed on IsCarPlayFullscreen needs the HMI's flag code (kind 1), which the build table (or the scan) did not give
+    bool keyed = !m && !mini && b && n < cap && pbw::hasFullscreenNamed(b, n);
     free(b);
     free(o);
     if (!m) {
       unlink(fs);
-      logLine(mini ? "CarPlayMenu: fullscreen: not the MINI iDrive 5 layout of this HMI build, nothing changed"
-                   : "CarPlayMenu: fullscreen: not the common iDrive 5 layout of this HMI build, nothing changed");
+      logLine(keyed  ? "CarPlayMenu: fullscreen: the common layout is keyed on IsCarPlayFullscreen, but no CARPLAY_FULLSCREEN flag "
+                       "code is known for this HMI build, nothing changed"
+              : mini ? "CarPlayMenu: fullscreen: not the MINI iDrive 5 layout of this HMI build, nothing changed"
+                     : "CarPlayMenu: fullscreen: not the common iDrive 5 layout of this HMI build, nothing changed");
       return false;
     }
     logLine("CarPlayMenu: fullscreen: wide CarPlay layout written");
@@ -1314,34 +1469,64 @@ bool fullscreenLayout() {
 // "Add route guidance to HUD", part 1: the iPhone only sends guidance to an accessory that declares it in its iAP2 identification. That is
 // done by librghook.so (src/rghook.c) inside mm-ipod, the iAP2 process Connectivity starts: it puts the route guidance messages and a
 // RouteGuidanceDisplayComponent into IdentificationInformation, asks for StartRouteGuidanceUpdates and writes what arrives to
-// /var/iap/pps/routeguidance. To get into mm-ipod whoever starts it, /opt/conn/bin/carplay/mm-ipod is shadowed (ln -sP) by a script
+// /dev/shmem/carplaymenu-routeguidance. To get into mm-ipod whoever starts it, /opt/conn/bin/carplay/mm-ipod is shadowed (ln -sP) by a script
 // that puts librghook.so in front of LD_PRELOAD (it passes the other write() calls on) and runs a copy of the original binary. Applies at mm-ipod's next start.
 const char *const kMmipod = "/opt/conn/bin/carplay/mm-ipod";
 const char *const kMmipodBin = "/var/opt/hmi/data/rw/carplaymenu/bin/mm-ipod";  // same name: slay/pidin find it
 const char *const kMmipodWrap = "/var/opt/hmi/data/rw/carplaymenu/mm-ipod";
 const char *const kRghook = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/librghook.so";
+long fileSize(const char *path) {  // -1 = no such file (or not readable)
+  int fd = open(path, 0);
+  if (fd < 0)
+    return -1;
+  long n = lseek(fd, 0, 2 /* SEEK_END */);
+  close(fd);
+  return n;
+}
+long elfSize(const char *path) {  // the size of an ELF file; -1 = none, or not ELF (a script: another installer's wrapper)
+  int fd = open(path, 0);
+  if (fd < 0)
+    return -1;
+  u8 m[4] = { 0, 0, 0, 0 };
+  long k = read(fd, m, 4);
+  long n = k == 4 && m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F' ? lseek(fd, 0, 2 /* SEEK_END */) : -1;
+  close(fd);
+  return n;
+}
+// The copy is made as <to>.tmp, checked against the original's size and only then renamed into place (1.4.4). Until then it was
+// written under its own name: a power cut during the copy (1-2 MB) left a cut binary that was never copied again (only a missing copy
+// was), so mm-ipod or Connectivity could not start while the option stayed on.
 bool copyFile(const char *from, const char *to, unsigned mode) {
+  char tmp[160];
+  snprintf(tmp, sizeof tmp, "%s.tmp", to);
   int in = open(from, 0);
   if (in < 0)
     return false;
-  int out = open(to, O_WRONLY | O_CREAT | O_TRUNC, mode);
+  int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
   if (out < 0) {
     close(in);
     return false;
   }
   static u8 b[16384];
-  long r;
+  long r, total = 0;
   bool ok = true;
-  while ((r = read(in, b, sizeof b)) > 0)
+  while ((r = read(in, b, sizeof b)) > 0) {
     if (write(out, b, (unsigned long)r) != r) {
       ok = false;
       break;
     }
+    total += r;
+  }
+  long want = lseek(in, 0, 2 /* SEEK_END */);
   close(in);
   close(out);
-  chmod(to, mode);
-  if (!ok || r < 0) {
-    unlink(to);
+  if (!ok || r < 0 || total != want || fileSize(tmp) != want) {
+    unlink(tmp);
+    return false;
+  }
+  chmod(tmp, mode);
+  if (rename(tmp, to) != 0) {
+    unlink(tmp);
     return false;
   }
   return true;
@@ -1352,7 +1537,7 @@ struct Shadow {
   const char *sys, *bin, *wrap, *preload, *pre, *label;
 };
 const Shadow kRouteGuidanceShadow = {
-  kMmipod, kMmipodBin, kMmipodWrap, kRghook, "mkdir -p /var/iap/pps\n", "route guidance: mm-ipod"
+  kMmipod, kMmipodBin, kMmipodWrap, kRghook, "[ -d /var/iap ] || mkdir -p /var/iap\n", "route guidance: mm-ipod"
 };
 // "Remap iDrive touch panel", two-finger pinch: libcppinch.so (src/pinch.c) in Connectivity replaces CarPlay's touchpad HID
 // with a two-finger one; the second finger comes from the file touchHook writes (kPad).
@@ -1371,10 +1556,28 @@ bool shadowOn(const Shadow &s) {
   }
   pathmgr_unlink(s.sys);  // reads the original, not its own script
   mkdir("/var/opt/hmi/data/rw/carplaymenu/bin", 0777);
-  if (!flagGet(s.bin) && !copyFile(s.sys, s.bin, 0755)) {
-    snprintf(b, sizeof b, "CarPlayMenu: %s: binary not copied", s.label);
-    logLine(b);
-    return false;
+  // The copy again when it is missing or not a binary, or when its size is not the original's (1.4.4): a copy cut by a power cut, or
+  // one from before a software update of the head unit (an old binary with the new libraries) kept mm-ipod / Connectivity from
+  // running. Only ever from an ELF original: a system path that is not one (another installer's script) leaves a good copy alone.
+  long want = elfSize(s.sys), have = elfSize(s.bin);
+  if (have < 0 || (want > 0 && have != want)) {
+    if (want <= 0) {
+      snprintf(b, sizeof b, "CarPlayMenu: %s: %s is not a binary%s", s.label, s.sys, have < 0 ? ": nothing to copy" : ": the copy kept");
+      logLine(b);
+      if (have < 0)
+        return false;
+    } else {
+      if (have >= 0 || flagGet(s.bin)) {
+        snprintf(b, sizeof b, "CarPlayMenu: %s: the copy (%ld bytes) is not the original (%ld bytes): copied again", s.label, have,
+                 want);
+        logLine(b);
+      }
+      if (!copyFile(s.sys, s.bin, 0755)) {
+        snprintf(b, sizeof b, "CarPlayMenu: %s: binary not copied", s.label);
+        logLine(b);
+        return false;
+      }
+    }
   }
   // In the car /var is a link the launcher makes during boot: the wrapper uses the same files on the disk if it does not exist yet.
   const char *rw = "/var/opt/hmi/data/rw/";
@@ -1386,18 +1589,22 @@ bool shadowOn(const Shadow &s) {
   for (u32 k = 0; k < rl; k++)
     if (pre[k] != rw[k] || bin[k] != rw[k])
       rel = false;
-  char sc[768];
+  // 1.4.4: the process starts even when a file of ours is gone: without the library if it is missing, and the original binary from
+  // the disk (/fs/sda0, not through this link) if the copy is missing (before, exec failed and CarPlay / Connectivity did not start).
+  char sc[1024];
   int n;
   if (rel)
     n = snprintf(sc, sizeof sc,
                  "#!/bin/ksh\n# CarPlayMenu: %s with %s\nR=/var/opt/hmi/data/rw; [ -d $R ] || R=/fs/sda1/opt/hmi/data/ID5\n"
-                 "%sexport LD_PRELOAD=$R/%s${LD_PRELOAD:+:$LD_PRELOAD}\nexec $R/%s \"$@\"\n",
-                 s.label, s.preload, s.pre, pre + rl, bin + rl);
+                 "%sL=$R/%s\nB=$R/%s\n[ -x $B ] || B=/fs/sda0%s\n[ -f $L ] && export LD_PRELOAD=$L${LD_PRELOAD:+:$LD_PRELOAD}\n"
+                 "exec $B \"$@\"\n",
+                 s.label, s.preload, s.pre, pre + rl, bin + rl, s.sys);
   else
     n = snprintf(sc, sizeof sc,
-                 "#!/bin/ksh\n# CarPlayMenu: %s with %s\n%sexport LD_PRELOAD=%s${LD_PRELOAD:+:$LD_PRELOAD}\nexec %s \"$@\"\n",
-                 s.label, s.preload, s.pre, s.preload, s.bin);
-  int fd = open(s.wrap, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+                 "#!/bin/ksh\n# CarPlayMenu: %s with %s\n%sL=%s\nB=%s\n[ -x $B ] || B=/fs/sda0%s\n"
+                 "[ -f $L ] && export LD_PRELOAD=$L${LD_PRELOAD:+:$LD_PRELOAD}\nexec $B \"$@\"\n",
+                 s.label, s.preload, s.pre, s.preload, s.bin, s.sys);
+  int fd = n > 0 && n < (int)sizeof sc ? open(s.wrap, O_WRONLY | O_CREAT | O_TRUNC, 0755) : -1;
   if (fd < 0 || write(fd, sc, (unsigned long)n) != n) {
     if (fd >= 0)
       close(fd);
@@ -1508,16 +1715,41 @@ const bool kHudOnly = true;
 const bool kHudOnly = false;
 #endif
 inline bool inHudMenu(int i) {
-  return i == OPT_HUD || i == OPT_FILL || i == OPT_BLINK || i == OPT_HUDDBG;
+  return i == OPT_HUD || i == OPT_FILL || i == OPT_BLINK || i == OPT_HUDDBG || i == OPT_PAD;
+}
+// The HUD-only menu's "Enable touchpad" and "Touchpad sensitivity" (1.5.0, issue #29: BMW F06, iDrive 6 HMI ID5_2403-525-2403A
+// Build 1, a --hud install): iDrive 6's HMI passes the touchpad to CarPlay itself, but Connectivity's carplay.ini there had no
+// [TouchPadInput] and its coding could not add one, so the touchpad did nothing in CarPlay. Its owner put a copy with the section
+// (iniwide.h kConnPad) as carplaymenu/carplay-conn.ini, which boot.sh already links over the working copy at boot: a swipe then
+// moved CarPlay's selection. This writes that copy (connIniApply, the touchpad only; Restart to apply, then Connectivity reads it).
+// Only on iDrive 6 (the installer's marker idrive6): iDrive 5's HMI needs the full plugin's touch hook. A copy is removed only when
+// this wrote it (carplay-conn.ours), so one made by hand stays.
+const char *const kIdrive6 = "/var/opt/hmi/data/rw/carplaymenu/idrive6";
+const char *const kConnOurs = "/var/opt/hmi/data/rw/carplaymenu/carplay-conn.ours";
+void hudPadApply() {
+  bool pad = g_options[OPT_PAD].on;
+  if (!flagGet(kIdrive6)) {
+    if (pad)
+      logLine("CarPlayMenu: touchpad: the HUD-only menu sets it up on iDrive 6 only (iDrive 5 needs the full install's hook)");
+    return;
+  }
+  if (!pad && !flagGet(kConnOurs))
+    return;  // not ours: left as it is
+  if (connIniApply(false, false, pad, false) && pad)
+    flagSet(kConnOurs, true);
+  else if (!pad)
+    flagSet(kConnOurs, false);
 }
 
 void applyAtStart() {
   char b[200];
   if (kHudOnly) {
-    snprintf(b, sizeof b, "CarPlayMenu: start (HUD-only menu): hud=%d fill=%d blink=%d colour=%u", g_options[OPT_HUD].on,
-             g_options[OPT_FILL].on, g_options[OPT_BLINK].on, flagNum(kHudColour, 5, 0, 31));
+    snprintf(b, sizeof b, "CarPlayMenu: start (HUD-only menu): hud=%d fill=%d blink=%d colour=%u touchpad=%d (%u mm)%s",
+             g_options[OPT_HUD].on, g_options[OPT_FILL].on, g_options[OPT_BLINK].on, flagNum(kHudColour, 5, 0, 31),
+             g_options[OPT_PAD].on, padMm(), flagGet(kIdrive6) ? " iDrive 6" : "");
     logLine(b);
-    return;  // nothing to apply: mm-ipod reads the switches when CarPlay connects
+    hudPadApply();  // Connectivity's carplay.ini copy for the next boot (iDrive 6)
+    return;  // the rest: mm-ipod reads the switches when CarPlay connects
   }
   if (g_safe) {
     logLine("CarPlayMenu: SAFE MODE (boot.sh: 3 failed boots in a row): no switch applied; Restart to apply leaves safe mode");
@@ -1591,6 +1823,13 @@ bool toggle(int i) {
     logLine(b);
     return true;
   }
+  if (kHudOnly && i == OPT_PAD) {
+    hudPadApply();
+    char b[160];
+    snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (applies after Restart to apply)", g_options[i].label, on ? "ON" : "OFF");
+    logLine(b);
+    return true;
+  }
   if (kHudOnly) {  // the HUD-only menu: mm-ipod (route guidance and drawing) reads it all when CarPlay connects
     if (i == OPT_HUD) {
       if (on)
@@ -1660,7 +1899,9 @@ bool setSens(int k) {
   }
   for (int j = 0; j < 3; j++)
     g_app->updateModel(kSens[j].model, j == k);
-  if (touchAny() && !g_safe)
+  if (kHudOnly)
+    hudPadApply();  // iDrive 6: the touchpad's size in the carplay.ini copy
+  else if (touchAny() && !g_safe)
     iniApply();  // the touchpad's size in Connectivity's carplay.ini
   char b[120];
   snprintf(b, sizeof b, "CarPlayMenu: Touchpad sensitivity -> %s (%u mm, applies after restart)", kSens[k].label, kSens[k].mm);
@@ -1690,8 +1931,45 @@ bool onColOrange(void *, const bmw::Parcel &) {
 bool onColGrey(void *, const bmw::Parcel &) {
   return setColour(1);
 }
-bool onColWhite(void *, const bmw::Parcel &) {
+bool onColBlack(void *, const bmw::Parcel &) {
   return setColour(2);
+}
+bool setCar(int k) {
+  mkdir(kCfgDir, 0777);
+  int fd = open(kHudCar, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd >= 0) {
+    unsigned long n = 0;
+    while (kCars[k].word[n])
+      n++;
+    long w = write(fd, kCars[k].word, n);
+    (void)w;
+    close(fd);
+  }
+  for (int j = 0; j < kCarN; j++)
+    g_app->updateModel(kCars[j].model, j == k);
+  char b[160];
+  snprintf(b, sizeof b, "CarPlayMenu: Car and HUD type -> %s (hud_car %s; %s)", kCars[k].label, kCars[k].word,
+           kHudOnly ? "applies at the next CarPlay connection, or Restart CarPlay" : "applies after Restart to apply");
+  logLine(b);
+  return true;
+}
+bool onCar0(void *, const bmw::Parcel &) {
+  return setCar(0);
+}
+bool onCar1(void *, const bmw::Parcel &) {
+  return setCar(1);
+}
+bool onCar2(void *, const bmw::Parcel &) {
+  return setCar(2);
+}
+bool onCar3(void *, const bmw::Parcel &) {
+  return setCar(3);
+}
+bool onCar4(void *, const bmw::Parcel &) {
+  return setCar(4);
+}
+bool onCar5(void *, const bmw::Parcel &) {
+  return setCar(5);
 }
 bool onFullscreen(void *, const bmw::Parcel &) {
   return toggle(OPT_FS);
@@ -1751,6 +2029,35 @@ bool onRestart(void *, const bmw::Parcel &) {
   return true;
 }
 
+// "Restart CarPlay" (action 144, in the main menu right under "Car and HUD type >", both menus; 1.4.1 / 1.4.2 "Restart head unit",
+// which rebooted the unit): NBT-AAD's process restart aimed at CarPlay (cprestart.h): the CarPlay session process mm-ipod is stopped (SIGTERM, then
+// SIGKILL) and Connectivity starts a fresh session, which reads the HUD-only install's switches again. Never Connectivity. In a
+// thread of its own, one at a time; every step in /dev/shmem/carplaymenu.log ("Restart CarPlay: ..."). The head unit itself is
+// restarted by "Restart to apply" (full menu, restart.sh).
+// Before the restart the HMI is sent to the home screen (focusEvent 152 -> raIntModel 151, modelType NativeStateID,
+// value 3): CarPlay opens as a popup over whatever page has the focus, and if that was this menu, leaving the
+// reversing camera showed the menu instead of CarPlay (issue #51: the camera closes CarPlay and the HMI goes back to the page under it).
+const unsigned kActRestartCarPlay = 144;
+const unsigned kEvtToHome = 152;
+bool onRestartCarPlay(void *, const bmw::Parcel &) {
+  logLine("CarPlayMenu: Restart CarPlay");
+  if (__atomic_exchange_n(&cpr::g_busy, 1, __ATOMIC_ACQ_REL)) {
+    logLine("CarPlayMenu: Restart CarPlay: already restarting");
+    return true;
+  }
+  g_app->triggerEvent(kEvtToHome);
+  logLine("CarPlayMenu: Restart CarPlay: to the home screen");
+  cpr::g_log = logLine;
+  int t;
+  if (pthread_create(&t, 0, cpr::restartThread, 0) != 0) {
+    cpr::g_busy = 0;
+    logLine("CarPlayMenu: Restart CarPlay: thread failed: not restarted");
+  } else {
+    pthread_detach(t);  // nobody joins it: its slot goes when it ends
+  }
+  return true;
+}
+
 // own vtable: a copy of bmw::PluginApp's vtable with onInit replaced.
 enum {
   kSlotOnInit = 22,
@@ -1770,20 +2077,33 @@ bool appOnInit(bmw::PluginApp *self) {
     d.stub = stubs[i];
     self->addHandler(g_options[i].action, d);
   }
-  for (int k = 0; k < 3 && !kHudOnly; k++) {
+  for (int k = 0; k < 3; k++) {  // the HUD-only menu has them too (1.5.0, iDrive 6)
     bmw::ActionDelegate d;
     d.object = self;
     d.stub = sens[k];
     self->addHandler(kSens[k].action, d);
   }
-  static const Stub cols[3] = { onColOrange, onColGrey, onColWhite };
+  static const Stub cols[3] = { onColOrange, onColGrey, onColBlack };
   for (int k = 0; k < 3; k++) {
     bmw::ActionDelegate d;
     d.object = self;
     d.stub = cols[k];
     self->addHandler(kColours[k].action, d);
   }
-  if (!kHudOnly) {
+  static const Stub cars[kCarN] = { onCar0, onCar1, onCar2, onCar3, onCar4, onCar5 };
+  for (int k = 0; k < kCarN; k++) {
+    bmw::ActionDelegate d;
+    d.object = self;
+    d.stub = cars[k];
+    self->addHandler(kCars[k].action, d);
+  }
+  {
+    bmw::ActionDelegate d;
+    d.object = self;
+    d.stub = onRestartCarPlay;
+    self->addHandler(kActRestartCarPlay, d);
+  }
+  {  // both menus (1.5.0: the HUD-only install has restart.sh too, for the touchpad's carplay.ini)
     bmw::ActionDelegate r;
     r.object = self;
     r.stub = onRestart;
@@ -1794,11 +2114,14 @@ bool appOnInit(bmw::PluginApp *self) {
     if (!kHudOnly || inHudMenu(i))
       self->updateModel(g_options[i].model, g_options[i].on);
   int lv = sensLevel(padMm());
-  for (int k = 0; k < 3 && !kHudOnly; k++)
+  for (int k = 0; k < 3; k++)
     self->updateModel(kSens[k].model, k == lv);
   int cl = colourLevel();
   for (int k = 0; k < 3; k++)
     self->updateModel(kColours[k].model, k == cl);
+  int ct = carLevel();
+  for (int k = 0; k < kCarN; k++)
+    self->updateModel(kCars[k].model, k == ct);
   logLine("CarPlayMenu: onInit, handlers registered");
   return ok;
 }

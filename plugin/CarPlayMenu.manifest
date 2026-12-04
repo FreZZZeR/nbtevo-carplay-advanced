@@ -15,6 +15,7 @@
 		<parameters>
 			<DescFile>{pluginDir}/CarPlayMenu.xml</DescFile>
 			<TextDBFile>{pluginDir}/CarPlayMenu_ALL_Texts.zip</TextDBFile>
+			<ImageDBFile>{pluginDir}/CarPlayMenu_ALL_Images.zip</ImageDBFile>
 		</parameters>
 	</config>
 </plugin>

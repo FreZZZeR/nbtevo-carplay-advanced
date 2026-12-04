@@ -8,20 +8,26 @@ from pathlib import Path
 from test_hud_init import HARNESS as BASE_HARNESS, ROOT
 
 # Use main's real HUD header; only transport, clock and route/configuration files are stubbed.
-HARNESS = BASE_HARNESS.replace('extern "C" {', 'int scriptedSleep(unsigned);\nextern "C" {', 1)
-HARNESS = HARNESS.replace('static unsigned g_id;', 'static unsigned testNow; static bool continuous, interruptNativeBar, lockWitness, failNextSend;\nstatic unsigned g_id;')
+HARNESS = BASE_HARNESS.replace('extern "C" {', 'int scriptedSleep(unsigned); static void nativeNavBurst();\nextern "C" {', 1)
+HARNESS = HARNESS.replace('static unsigned g_id;', 'static unsigned testNow; static bool continuous, interruptNativeBar, warningNativeBar, lockWitness, failNextSend;\nstatic unsigned g_id;')
 HARNESS = HARNESS.replace('int usleep(unsigned) { return 0; }', 'int usleep(unsigned n) { return scriptedSleep(n); }')
 HARNESS = HARNESS.replace('static int sSend(void *, int) { return 0; }', 'static int sSend(void *, int) { if (g_id == kReqProcessMessage && failNextSend) { failNextSend=false; return -1; } return 0; }\nstatic void sNotify(void *, unsigned) {}')
 HARNESS = HARNESS.replace('S.streamCtor = sCtor;', 'S.setNotif = sNotify; S.streamCtor = sCtor;')
 HARNESS = HARNESS.replace('const unsigned char *d = p + 36;', '''const unsigned char *d = p + 36;
   if (interruptNativeBar && fkt == 0x204 && dn == 3 && d[0] == 0 && d[1] == 0x15) {
     interruptNativeBar = false;
-    const unsigned char street[] = {0,2,0,0,0x41,0,0x41,0,0x44,0,0};
-    inject(0x82, inst, 0x2000, g_host, 0x210, 6, street, sizeof street);
+    if(warningNativeBar){
+      const unsigned char street[]={0,2,0,0,0x41,0,0x41,0,0x44,0,0};
+      inject(0x82,inst,0x2000,g_host,0x210,6,street,sizeof street);
+    }else nativeNavBurst();
     puts("FOREIGN_AFTER_NATIVE_BAR");
   }''')
 HELPERS = r'''
 static int routeState=1; static char manualBox[64];
+static void nativeNavBurst() {
+  const unsigned char polygon[]={0,5,0,99,1,3,0,1,0,1,0,9,0,1,0,1,0,9};
+  for(int i=0;i<4;i++)inject(0x82,g_inst,0x2000,g_host,0x21d,6,polygon,sizeof polygon);
+}
 extern "C" int clock_gettime(int, hud_timespec *t) { t->sec=testNow/1000; t->nsec=(testNow%1000)*1000000; return 0; }
 extern "C" int open(const char *path, int, ...) {
   if (!strcmp(path,kPps)) return 901;
@@ -56,6 +62,10 @@ static bool command(const char *line) {
   else if(!strcmp(cmd,"registered"))registered();
   else if(!strcmp(cmd,"detach"))onDetached(0);
   else if(!strcmp(cmd,"clock"))testNow=strtoul(p,0,10);
+  else if(!strcmp(cmd,"navburst"))nativeNavBurst();
+  else if(!strcmp(cmd,"ignorecover"))g_coverOff=true;
+  else if(!strcmp(cmd,"coverstamp"))printf("COVERSTAMP %u\n",g_coverMs);
+  else if(!strcmp(cmd,"history")){for(int i=0;i<atoi(p);i++){const unsigned char d[]={0,5,(unsigned char)i};noteSent(0x220,d,sizeof d);}}
   else if(!strcmp(cmd,"guide"))routeState=atoi(p);
   else if(!strcmp(cmd,"answer"))sscanf(p,"%d %u %u",&g_sizeMode,&g_w,&g_h);
   else if(!strcmp(cmd,"overridebox")){snprintf(manualBox,sizeof manualBox,"%s",p);chooseBox();}
@@ -64,16 +74,17 @@ static bool command(const char *line) {
   else if(!strcmp(cmd,"poll")){testNow=strtoul(p,0,10);measureBox();}
   else if(!strcmp(cmd,"sixwb"))g_6wb=atoi(p);
   else if(!strcmp(cmd,"barinterrupt"))interruptNativeBar=true;
+  else if(!strcmp(cmd,"warninginterrupt"))interruptNativeBar=warningNativeBar=true;
   else if(!strcmp(cmd,"locked")){lockWitness=true;g_lock=1;}
   else if(!strcmp(cmd,"fail"))failNextSend=true;
-  else if(!strcmp(cmd,"nativehide")){const unsigned char d[]={0,(unsigned char)atoi(p),0};send(g_host,kFBlock,g_inst,0x204,6,d,3,true);}
+  else if(!strcmp(cmd,"nativehide")){const unsigned char d[]={0,(unsigned char)atoi(p),0};send(g_host,kFBlock,g_inst,0x204,6,d,3,0,true);}
   else if(!strcmp(cmd,"clear"))drawClear();
   else if(!strcmp(cmd,"cycle")){continuous=true;g_enabled=1;try{worker(0);}catch(int){}continuous=false;}
   else return false;
   return true;
 }
 int scriptedSleep(unsigned n) {
-  if(lockWitness && n==1000){lockWitness=false;g_lock=0;foreign("0 2000 101 210 6 00 02 00 00 41 00 41 00 44 00 00");puts("FOREIGN_DURING_LOCK_WAIT");}
+  if(lockWitness && n==1000){lockWitness=false;g_lock=0;nativeNavBurst();puts("FOREIGN_DURING_LOCK_WAIT");}
   if(continuous && n>=300000){char line[256];while(fgets(line,sizeof line,stdin)){line[strcspn(line,"\n")]=0;
     if(!strncmp(line,"tick ",5)){testNow=strtoul(line+5,0,10);printf("TICK %u\n",testNow);return 0;}
     if(!strcmp(line,"stop"))throw 1;
@@ -146,8 +157,12 @@ class HudNativeBars(unittest.TestCase):
         self.assertEqual(self.bars(self.run_lines(COMPACT + ['sixwb 1', 'draw'])), [])
 
     def test_foreign_guidance_blocks_bar_hiding(self):
-        lines = self.run_lines(COMPACT + ['clock 1000', 'foreign 0 2000 101 ' + STREET, 'draw'])
+        lines = self.run_lines(COMPACT + ['clock 1000', 'navburst', 'draw'])
         self.assertEqual(self.bars(lines), [])
+
+    def test_one_stray_text_keeps_upstream_burst_detection(self):
+        lines = self.run_lines(COMPACT + ['clock 1000', 'foreign 0 2000 101 ' + STREET, 'draw'])
+        self.assertEqual(self.bars(lines), ['00 204 00 15 00', '00 204 00 16 00'])
 
     def test_foreign_guidance_mid_batch_blocks_the_remaining_hide(self):
         lines = self.run_lines(COMPACT + ['clock 1000', 'barinterrupt', 'draw'])
@@ -155,6 +170,17 @@ class HudNativeBars(unittest.TestCase):
         self.assertEqual(self.bars(lines), ['00 204 00 15 00'])
         after = lines[lines.index('FOREIGN_AFTER_NATIVE_BAR') + 1:]
         self.assertFalse(any(line.startswith(('00 ', '02 ')) for line in after), after)
+
+    def test_warning_mid_redraw_blocks_remaining_native_hide(self):
+        lines = self.run_lines(COMPACT + ['draw', 'clock 1000', 'warninginterrupt', 'draw'])
+        after = lines[lines.index('FOREIGN_AFTER_NATIVE_BAR') + 1:]
+        self.assertEqual(self.bars(lines), ['00 204 00 15 00', '00 204 00 16 00', '00 204 00 15 00'])
+        self.assertEqual(self.bars(after), [])
+
+    def test_native_hide_respects_upstream_ignored_persistent_sender(self):
+        lines = self.run_lines(COMPACT + ['draw', 'clock 1000', 'foreign 0 2000 101 ' + STREET,
+                                        'ignorecover', 'nativehide 21'])
+        self.assertEqual(len(self.bars(lines)),3)
 
     def test_registry_epoch_does_not_reuse_the_previous_terminals_profile(self):
         lines = self.run_lines(COMPACT + ['registry 0 0', 'registry 101 0', 'draw'])
@@ -185,7 +211,7 @@ class HudNativeBars(unittest.TestCase):
     def test_size_change_while_route_ends_does_not_forget_to_clear_the_frame(self):
         large = SIZE.replace('00 7e 00 4d', '00 c7 00 81')
         lines = self.run_lines(['overridebox 6wa', SIZE, 'cycle', 'tick 0', 'clock 1000', large,
-                                'guide 0', 'tick 1001', 'stop'])
+                                'guide 0', 'tick 1001', 'tick 10000', 'stop'])
         after = lines[lines.index('TICK 1001') + 1:]
         self.assertIn('00 204 00 01 00', after)
 
@@ -200,15 +226,18 @@ class HudNativeBars(unittest.TestCase):
         self.assertEqual(self.bars(lines), [])
 
     def test_failed_native_hide_does_not_hide_foreign_traffic_as_our_echo(self):
-        lines = self.run_lines(COMPACT + ['clock 1000', 'fail', 'nativehide 21', 'clock 1002',
-                                'foreign 0 2000 101 204 6 00 15 00', 'nativehide 22'])
-        self.assertNotIn('00 204 00 16 00', lines)
+        for history in (0,40,300):
+            with self.subTest(history=history):
+                lines = self.run_lines(COMPACT + ['clock 1000', 'history '+str(history), 'fail', 'nativehide 21', 'clock 1002',
+                                        'foreign 0 2000 101 204 6 00 15 00', 'coverstamp'])
+                self.assertIn('COVERSTAMP 1002', lines)
 
     def test_blocked_native_hide_does_not_hide_foreign_traffic_as_our_echo(self):
-        lines = self.run_lines(COMPACT + ['clock 1000', 'foreign 0 2000 101 ' + STREET,
+        lines = self.run_lines(COMPACT + ['clock 1000', 'navburst',
                                 'clock 2000', 'nativehide 21', 'clock 6000',
-                                'foreign 0 2000 101 204 6 00 15 00', 'clock 6500', 'nativehide 22'])
+                                'foreign 0 2000 101 204 6 00 15 00', 'coverstamp'])
         self.assertEqual(self.bars(lines), [])
+        self.assertIn('COVERSTAMP 6000', lines)
 
     def test_same_address_registration_reapplies_suppression_after_a_new_reply(self):
         lines = self.run_lines(['answer 1 126 77', 'cycle', 'tick 0', 'clock 1000',
