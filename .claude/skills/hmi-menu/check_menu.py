@@ -8,7 +8,8 @@
 Checks: ids unique across actions, models, states and components; every component's action / model / textModel exists and has the
 right kind (checkbox and radiobutton: raAction + raBoolModel; button: hmiAction to an existing hmiState, or raAction); every
 textIdModel's textId is in texts.py; every raAction has a handler in cpm.cpp (g_options, kSens, kColours, kHudSizes, kActRestart, or the entry button's
-combined action) and every raBoolModel is set by cpm.cpp; every hmiState is reachable from the entry button."""
+combined action) and every raBoolModel is set by cpm.cpp; every hmiState is reachable from the entry button; every event's targetModel
+exists and every event is fired by cpm.cpp (a kEvt... constant, triggerEvent)."""
 import ast
 import re
 import sys
@@ -42,6 +43,9 @@ def main():
             note('%s in state %s' % (c.tag, st.get('id')), c)
     entry = app.find('entryButton')
     note('entryButton', entry)
+    events = {}
+    for el in app.find('events'):
+        events[note(el.tag, el)] = el
 
     src = (ROOT / 'src' / 'texts.py').read_text()
     texts = ast.literal_eval(re.search(r'TEXTS = (\{.*?\n\})', src, re.S).group(1))
@@ -50,9 +54,16 @@ def main():
     sens = [(int(a), int(m)) for a, m in re.findall(r'\{ (\d+), (\d+), \d+, "\w+"(?:, 0)? \}', cpp)]  # kSens, kColours
     sizes = re.search(r'const HudSize kHudSizes\[3\] = (.*?);', cpp, re.S).group(1)
     sens += [(int(a), int(m)) for a, m in re.findall(r'\{ (\d+), (\d+),', sizes)]
-    restart = int(re.search(r'kActRestart = (\d+)', cpp).group(1))
-    handled = {a for a, _, _ in opt} | {a for a, _ in sens} | {restart}
+    sens += [(int(a), int(m)) for a, m in re.findall(r'\{ (\d+), (\d+), "\w+", "[^"]*" \}', cpp)]  # kCars (hud_car words)
+    commands = {int(a) for a in re.findall(r'kAct\w* = (\d+)', cpp)}  # command buttons: kActRestart, kActRestartCarPlay, ...
+    handled = {a for a, _, _ in opt} | {a for a, _ in sens} | commands
     set_models = {m for _, m, _ in opt} | {m for _, m in sens}
+    fired = {int(e) for e in re.findall(r'kEvt\w* = (\d+)', cpp)}  # events the plugin fires (triggerEvent)
+    for eid, e in events.items():
+        if int(e.get('targetModel')) not in models:
+            problems.append('%s %d: targetModel %s not in models' % (e.tag, eid, e.get('targetModel')))
+        if eid not in fired:
+            problems.append('%s %d is never fired by cpm.cpp (kEvt... constant)' % (e.tag, eid))
 
     def text_of(model_id):
         m = models.get(model_id)

@@ -66,7 +66,7 @@ static int fileRename(const char *a, const char *b) {
 }
 static int fileMkdir(const char *, unsigned) { return 0; }
 static void logLine(const char *s) { printf("LOG %s\n", s); }
-struct App { void updateModel(unsigned m, bool b) { if (m >= 119 && m <= 121) ticks[m - 119] = b; } } app;
+struct App { void updateModel(unsigned m, bool b) { if (m >= 167 && m <= 169) ticks[m - 167] = b; } } app;
 static App *g_app = &app;
 #define O_WRONLY 1
 #define O_CREAT 0x100
@@ -204,9 +204,9 @@ class HudProfileMenu(unittest.TestCase):
 
     def test_menu_actions_models_and_labels_are_wired(self):
         app = ET.parse(ROOT / 'plugin/CarPlayMenu.xml').getroot().find('pluginApp')
-        page = app.find("hmiStates/hmiState[@id='113']")
+        page = app.find("hmiStates/hmiState[@id='161']")
         radios = list(page.find('components'))
-        self.assertEqual([(r.get('action'), r.get('model')) for r in radios], [('116', '119'), ('117', '120'), ('118', '121')])
+        self.assertEqual([(r.get('action'), r.get('model')) for r in radios], [('164', '167'), ('165', '168'), ('166', '169')])
         text_src = (ROOT / 'src/texts.py').read_text()
         texts = ast.literal_eval(re.search(r'TEXTS = (\{.*?\n\})', text_src, re.S).group(1))
         models = {m.get('id'): m for m in app.find('models')}
@@ -222,10 +222,10 @@ class HudProfileMenu(unittest.TestCase):
 
     def test_hud_only_menu_keeps_the_profile_page(self):
         app = ET.parse(ROOT / 'plugin/CarPlayMenu-hud.xml').getroot().find('pluginApp')
-        self.assertIsNotNone(app.find("hmiStates/hmiState[@id='113']"))
-        self.assertIsNotNone(app.find("hmiStates/hmiState[@id='81']/components/button[@action='112']"))
-        self.assertEqual([r.get('action') for r in app.findall("hmiStates/hmiState[@id='113']/components/radiobutton")],
-                         ['116', '117', '118'])
+        self.assertIsNotNone(app.find("hmiStates/hmiState[@id='161']"))
+        self.assertIsNotNone(app.find("hmiStates/hmiState[@id='81']/components/button[@action='160']"))
+        self.assertEqual([r.get('action') for r in app.findall("hmiStates/hmiState[@id='161']/components/radiobutton")],
+                         ['164', '165', '166'])
         subprocess.run(['python3', str(ROOT / '.claude/skills/hmi-menu/check_menu.py'), '--hud'],
                        check=True, capture_output=True)
 

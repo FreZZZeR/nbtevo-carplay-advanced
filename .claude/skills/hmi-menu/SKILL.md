@@ -12,6 +12,7 @@ row, a checkbox that never ticks, or an empty label:
 |---|---|---|
 | RHMI description | `plugin/CarPlayMenu.xml` (committed as is, not generated) | actions, models, hmiStates (pages) and their components |
 | Texts | `src/texts.py` -> `plugin/CarPlayMenu_ALL_Texts.zip` (by `build.sh`) | `textId -> English`, the same text in every HMI language |
+| Images | `src/menu_icon.png` -> `plugin/CarPlayMenu_ALL_Images.zip` (`IMAGES` in `texts.py`, `tools/menu_icon.py` draws it) | `imageId -> png`; the entry row's icon is `imageIdModel` 153 (`imageId` 56001) on the `entryButton`'s `imageModel` |
 | Behaviour | `src/cpm.cpp` | handlers (`addHandler(actionId)`), models (`updateModel(modelId, bool)`), switch files |
 
 Always finish with:
@@ -42,6 +43,9 @@ python3 .claude/skills/hmi-menu/check_menu.py     # prints the tree, the ids in 
 
   Keep `text=""` on components (the label comes from the model). An `hmiState` has `text` and `textModel` for its title.
 - BACK returns to the parent page by itself; there is no back wiring.
+- Events: `<events>` holds HMI-side actions the plugin fires with `g_app->triggerEvent(id)` (a `kEvt...` constant in cpm.cpp).
+  `<focusEvent id="152" targetModel="151"/>` with `<raIntModel id="151" modelType="NativeStateID" value="3"/>` sends the HMI to
+  native state 3 (the home screen); "Restart CarPlay" fires it (issue #51). Events and their models count in the id space.
 
 ## How the plugin side works (`src/cpm.cpp`)
 

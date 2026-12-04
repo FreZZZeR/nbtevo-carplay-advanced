@@ -29,8 +29,8 @@ HARNESS = HARNESS.replace('''  printf("\\n");
   const unsigned char *d = p + 36;''', '''  printf("\\n");
   if (interruptFkt && fkt == interruptFkt) {
     interruptFkt = 0;
-    const unsigned char street[] = {0,2,0,0,0x41,0,0x41,0,0x44,0,0};
-    inject(0x82, inst, 0x2000, g_host, 0x210, 6, street, sizeof street);
+    const unsigned char clear[] = {0,0x7d};
+    for (int i = 0; i < 4; i++) inject(0x82, inst, 0x2000, g_host, 0x220, 6, clear, sizeof clear);
     puts("FOREIGN_INTERRUPT");
   }
   const unsigned char *d = p + 36;''')
@@ -257,7 +257,7 @@ class HudHandover(unittest.TestCase):
         out = self.cycle(['guide -1'] + ticks + ['guide 1', 'answer 1 126 77',
                                                'tick 30000', 'tick 31000', 'snapshot', 'tick 100000'])
         self.assertIn('BOX fit 36 16 89 69', out)
-        self.assertEqual(len(self.queries(out)), 16)  # four layout calls, ten startup calls, two recovered calls
+        self.assertEqual(sum("asking picture buffer" in line for line in out), 6)  # five startup attempts, one recovery
         self.assertFalse(self.queries(self.tick_calls(out, 100000)), out)
 
     def test_foreign_handback_waits_through_loading(self):
@@ -273,7 +273,7 @@ class HudHandover(unittest.TestCase):
                 self.assertFalse(self.queries(self.tick_calls(out, 34000)), out)
                 self.assertEqual(len(self.queries(self.tick_calls(out, 35000))), 2, out)
                 self.assertIn('BOX fit 36 16 89 69', out)
-                self.assertEqual(len(self.queries(out)), 16)
+                self.assertEqual(sum("asking picture buffer" in line for line in out), 6)
                 self.assertFalse(self.queries(self.tick_calls(out, 100000)), out)
 
     def test_foreign_handback_recovers_exhausted_measurement(self):
@@ -281,7 +281,7 @@ class HudHandover(unittest.TestCase):
         out = self.cycle(ticks + ['foreign 0 2000 101 ' + STREET, 'tick 30000',
                                  'answer 1 126 77', 'tick 34000', 'tick 35000', 'snapshot', 'tick 100000'])
         self.assertIn('BOX fit 36 16 89 69', out)
-        self.assertEqual(len(self.queries(out)), 16)
+        self.assertEqual(sum("asking picture buffer" in line for line in out), 6)
         self.assertFalse(self.queries(self.tick_calls(out, 100000)), out)
 
 

@@ -28,8 +28,8 @@ HARNESS = HARNESS.replace('int scriptedSleep(unsigned n) {', '''static bool lock
 int scriptedSleep(unsigned n) {
   if (lockWitness && n == 1000) {
     lockWitness = false;
-    const unsigned char street[] = {0,2,0,0,0x41,0,0x41,0,0x44,0,0};
-    inject(0x82, 0, 0x2000, g_host, 0x210, 6, street, sizeof street);
+    const unsigned char clear[] = {0,0x7d};
+    for (int i = 0; i < 4; i++) inject(0x82, 0, 0x2000, g_host, 0x220, 6, clear, sizeof clear);
     g_lock = 0;
     puts("FOREIGN_DURING_LOCK_WAIT");
     return 0;
@@ -51,6 +51,7 @@ HARNESS = HARNESS.replace('extern "C" long read(int fd, void *to, unsigned long 
                         'memcpy(to, manualLayout, n); return n; }')
 HARNESS = HARNESS.replace('else if (!strcmp(cmd, "poll"))', '''else if (!strcmp(cmd, "locked")) { lockWitness = true; g_lock = 1; }
     else if (!strcmp(cmd, "fail")) failNextSend = true;
+    else if (!strcmp(cmd, "recent")) g_recentN = (unsigned)strtoul(rest, 0, 0);
     else if (!strcmp(cmd, "manual")) setManual(rest);
     else if (!strcmp(cmd, "compact")) { strcpy(manualBox, "36 16 89 69\\n"); chooseBox(); }
     else if (!strcmp(cmd, "poll"))''')
@@ -60,6 +61,7 @@ HARNESS = HARNESS.replace('else if (!strncmp(line, \"guide \", 6))',
                         '      else if (!strncmp(line, \"guide \", 6))')
 
 POSITIVE_6WB = 'foreign 0 101 205e c04 d 00 1f 00 dd 00 9e'
+POSITIVE_6WB_UNSIZED = 'foreign 0 101 205e c04 d 00 1f 00 64 00 64'
 POSITIVE_6WA = 'foreign 0 101 205e c04 d 00 05 00 7e 00 4d'
 
 
@@ -99,10 +101,13 @@ class HudSendGuards(unittest.TestCase):
         self.assertIn('SNAP shown=0 layout=6wa picture=5/6 self=205e', out)
 
     def test_failed_submission_does_not_hide_real_foreign_mutation_as_an_echo(self):
-        out = self.run_lines(['clock 1000', 'fail', 'draw', 'foreign 0 2000 101 220 6 00 05',
-                              'clock 1002', 'work', 'snapshot'])
-        self.assertIn('FAILED_SEND', out)
-        self.assertIn('SNAP shown=0 layout=6wa picture=5/6 self=205e', out)
+        for recent in (0, 32, 255):
+            with self.subTest(recent=recent):
+                out = self.run_lines(['recent %u' % recent, 'clock 1000', 'fail', 'draw',
+                                      'foreign 0 2000 101 220 6 00 05',
+                                      'clock 1002', 'work', 'snapshot'])
+                self.assertIn('FAILED_SEND', out)
+                self.assertIn('SNAP shown=0 layout=6wa picture=5/6 self=205e', out)
 
     def test_late_positive_sixwb_answer_selects_real_plane(self):
         out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB, 'tick 6002', 'snapshot'])
@@ -110,10 +115,16 @@ class HudSendGuards(unittest.TestCase):
         self.assertTrue(any(s.startswith('00 21d 00 1f') or s.startswith('00 21d 00 20') for s in out), out)
 
     def test_positive_picture_five_corrects_an_automatic_sixwb_selection(self):
-        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB, 'tick 6002', 'snapshot',
+        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB_UNSIZED, 'tick 6002', 'snapshot',
                           POSITIVE_6WA, 'tick 6004', 'snapshot'])
         self.assertIn('SNAP shown=1 layout=6wb picture=31/32 self=205e', out)
         self.assertIn('SNAP shown=1 layout=6wa picture=5/6 self=205e', out)
+
+    def test_real_sixwb_plane_wins_when_picture_five_also_answers(self):
+        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB, 'tick 6002',
+                          POSITIVE_6WA, 'tick 6004', 'snapshot'])
+        self.assertIn('SNAP shown=1 layout=6wb picture=31/32 self=205e', out)
+        self.assertNotIn('SNAP shown=1 layout=6wa picture=5/6 self=205e', out)
 
     def test_positive_answers_preserve_explicit_layout_switch(self):
         for layout, packet, expected in (
@@ -132,7 +143,7 @@ class HudSendGuards(unittest.TestCase):
         self.assertEqual(polygon(compact), polygon(standard))
 
     def test_last_fit_survives_automatic_layout_correction(self):
-        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB, 'tick 6002', 'snapshot',
+        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB_UNSIZED, 'tick 6002', 'snapshot',
                           POSITIVE_6WA, 'tick 6004', 'snapshot'],
                          before=['answer 1 126 77', 'poll 0', 'answer 0 0 0',
                                  'registry 0 0', 'registry 101 0'])
@@ -140,7 +151,7 @@ class HudSendGuards(unittest.TestCase):
         self.assertEqual(out[-1], 'BOX fit 36 16 89 69')
 
     def test_manual_compact_box_survives_late_layout_correction(self):
-        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB, 'tick 6002', 'snapshot',
+        out = self.cycle(['tick 0', 'clock 6000', POSITIVE_6WB_UNSIZED, 'tick 6002', 'snapshot',
                           POSITIVE_6WA, 'tick 6004', 'snapshot'], before=['compact'])
         self.assertIn('SNAP shown=1 layout=6wb picture=31/32 self=205e', out)
         self.assertIn('SNAP shown=1 layout=6wa picture=5/6 self=205e', out)
@@ -161,7 +172,7 @@ class HudSendGuards(unittest.TestCase):
         out = self.cycle(['tick 0', 'registry 0 0', 'registry 101 0', 'tick 10000'])
         # Both accepted wire request forms for handle1f, once per resource epoch.
         probes = [s for s in out if s in ('00 c04 00 1f', '00 c04 00 1f 01')]
-        self.assertEqual(len(probes), 4, out)
+        self.assertEqual(len(probes), 8, out)
 
 
 if __name__ == '__main__':

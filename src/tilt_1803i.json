@@ -1,0 +1,107 @@
+{
+ "hmi": "ID5_1803-510-1749I Build 66",
+ "name": "carplay_tilt",
+ "what": "Knob tilts on HMI ID5_1803-510-1749I Build 66 (BMW F30 335d, issue #22): the same 19 places and new code as 006_017_006 (\"pressed\" in r8), at its own addresses. Taken from the installer's HMI scan of the car's own HmiMain3D (sha256 084d0d32..., scan 2d921287...), where the full install with the scanned addresses ran in the car (tilts, full screen, touchpad).",
+ "anchors": {
+  "tA": "0x43d4ec",
+  "tB": "0x43d68c",
+  "tC": "0x43dd6c"
+ },
+ "words": [
+  {
+   "addr": "0x43d4ec",
+   "orig": "e355000e",
+   "new": "e245c009"
+  },
+  {
+   "addr": "0x43d4f0",
+   "orig": "1355000d",
+   "new": "e35c0005"
+  },
+  {
+   "addr": "0x43d4f4",
+   "orig": "1a0000a0",
+   "new": "8a0000a0"
+  },
+  {
+   "addr": "0x43d68c",
+   "orig": "e59f0738",
+   "new": "e3a0c000"
+  },
+  {
+   "addr": "0x43d690",
+   "orig": "e1a01005",
+   "new": "e58dc000"
+  },
+  {
+   "addr": "0x43d694",
+   "orig": "e1a02009",
+   "new": "e58dc004"
+  },
+  {
+   "addr": "0x43d698",
+   "orig": "e1a0300a",
+   "new": "e58dc008"
+  },
+  {
+   "addr": "0x43d69c",
+   "orig": "e58d8000",
+   "new": "e58dc00c"
+  },
+  {
+   "addr": "0x43d6a0",
+   "orig": "ebf74cd8",
+   "new": "e245c009"
+  },
+  {
+   "addr": "0x43d6a4",
+   "orig": "e51b002c",
+   "new": "e35c0003"
+  },
+  {
+   "addr": "0x43d6a8",
+   "orig": "e5d03014",
+   "new": "978d810c"
+  },
+  {
+   "addr": "0x43d6ac",
+   "orig": "e3130004",
+   "new": "e355003a"
+  },
+  {
+   "addr": "0x43d6b0",
+   "orig": "0a000005",
+   "new": "01a05008"
+  },
+  {
+   "addr": "0x43d6b4",
+   "orig": "e1a03009",
+   "new": "13a05000"
+  },
+  {
+   "addr": "0x43d6b8",
+   "orig": "e59f170c",
+   "new": "e58d5010"
+  },
+  {
+   "addr": "0x43d6bc",
+   "orig": "e1a02005",
+   "new": "ea00001a"
+  },
+  {
+   "addr": "0x43d6e0",
+   "orig": "03833001",
+   "new": "e320f000"
+  },
+  {
+   "addr": "0x43d708",
+   "orig": "e355003a",
+   "new": "eaffffdf"
+  },
+  {
+   "addr": "0x43dd6c",
+   "orig": "e51b302c",
+   "new": "eafffe56"
+  }
+ ]
+}

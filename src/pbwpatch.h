@@ -245,6 +245,27 @@ inline bool hasFullscreen006(const u8 *b, u32 n) {
   return stateRange(b, n, kState006, sizeof kState006, s, e) && findOnce(b + s, e - s, kSlot006, sizeof kSlot006);
 }
 
+// HMI ID5_1903-490-1837J Build 41 (issue #10, read from the car's backup): the names are strings (as in 1703), but LT_State_CarPlay is
+// 006's: the slot is "vec3(IsCarPlayFullscreen ? screenW : smallScreenW, defaultD, eParam_WidgetHeight)" and the side panel's
+// eParam_Visible has "!IsCarPlayFullscreen". As on 006 the flag the plugin forces on is all it takes; this only checks the slot.
+// clang-format off
+static const u8 kSlotNamed[] = {
+  0x08,0x15,0x10,0x02,0x10,0x02,0x10,0x02,                                      // vec3(float, float, float)
+  0x1a,0x50,0x12,0x4e,0x2a,0x4c,0x08,0x12,0x10,0x0b,0x10,0x02,0x10,0x02,           //   select(bool, float, float)
+  0x1a,0x1b,0x0a,0x15,0x12,0x13,'I','s','C','a','r','P','l','a','y','F','u','l','l','s','c','r','e','e','n',0x12,0x02,0x20,0x00,
+  0x1a,0x0f,0x0a,0x09,0x12,0x07,'s','c','r','e','e','n','W',0x12,0x02,0x20,0x04,
+  0x1a,0x14,0x0a,0x0e,0x12,0x0c,'s','m','a','l','l','S','c','r','e','e','n','W',0x12,0x02,0x20,0x04,
+  0x1a,0x10,0x0a,0x0a,0x12,0x08,'d','e','f','a','u','l','t','D',0x12,0x02,0x20,0x04,
+  0x1a,0x1b,0x0a,0x15,0x12,0x13,'e','P','a','r','a','m','_','W','i','d','g','e','t','H','e','i','g','h','t',0x12,0x02,0x20,0x01 };
+// clang-format on
+inline bool hasFullscreenNamed(const u8 *b, u32 n) {
+  // clang-format off
+  static const u8 hdr[] = { 0x0a,0x12,0x12,0x10,'L','T','_','S','t','a','t','e','_','C','a','r','P','l','a','y' };   // LT_State_CarPlay
+  // clang-format on
+  u32 s, e;
+  return stateRange(b, n, hdr, sizeof hdr, s, e) && findOnce(b + s, e - s, kSlotNamed, sizeof kSlotNamed);
+}
+
 // HMI ID5_1703-490 Build 139: names in strings, no IsCarPlayFullscreen. The slot is vec3(smallScreenW, defaultD,
 // eParam_WidgetHeight) at x 0; its width becomes the constant screenW (1440: the whole screen; the 972 small screen keeps its
 // width). The side panel is moved off the screen as on the MINI (kPanel1703: x smallScreenW -> 2000). Both places must be found
@@ -272,6 +293,46 @@ inline u32 patchCommon1703(const u8 *b, u32 n, u8 *out) {
                { s + p - 1 + kPanelOff1703, kPanelLen1703, kPanelNew1703, sizeof kPanelNew1703 } };
   u32 m = rewrite(b, n, 0, r, 2, out);
   return m == n - kSlotLen1703 + sizeof kScreenW1703 - kPanelLen1703 + sizeof kPanelNew1703 ? m : 0;
+}
+
+// HMI ID5_1607-490-1610T Build 153 (BMW F20, issue #8): the common layout is an older format — no LT_State_CarPlay name, the names are
+// numeric indices. Its CarPlay state is the only one whose header is the index 21238; the "Table" slot is the literal 900.0 (the design
+// smallScreenW, the same 900 the car's carplay.ini uses), and the side panel sits at x = smallScreenW. As on 1703 the width becomes
+// the design screenW (1440, the whole screen; the 972 small screen keeps its width) and the panel moves to 2000. The state has one
+// slot and one panel position, and both patterns include their operands, so a match is also the check.
+// clang-format off
+static const u8 kState1607[] = { 0x0a,0x04,0x08,0xf6,0xa5,0x01 };              // header: LT_State_CarPlay (21238)
+static const u8 kSlot1607[] = {
+  0x08,0x15,0x10,0x02,0x10,0x02,0x10,0x02,                                      // vec3(float, float, float)
+  0x1a,0x0b,0x12,0x09,0x0a,0x07,0x2a,0x05,0x1d, 0x00,0x00,0x61,0x44,           // literal 900.0f
+  0x1a,0x0a,0x0a,0x04,0x08,0xcd,0x87,0x01,0x12,0x02,0x20,0x04 };               // defaultD (17357, constant)
+static const u8 kWide1607[4] = { 0x00,0x00,0xb4,0x44 };                        // 1440.0f
+static const u8 kPanel1607[] = {
+  0x08,0x15,0x10,0x02,0x10,0x02,0x10,0x02,                                      // vec3(float, float, float)
+  0x1a,0x0a,0x0a,0x04,0x08,0xb9,0x94,0x01,0x12,0x02,0x20,0x04,                  // ref smallScreenW (19001, constant)
+  0x1a,0x0b,0x12,0x09,0x0a,0x07,0x2a,0x05,0x1d, 0x00,0x00,0x00,0x00 };          // literal 0
+static const u8 kPanelNew1607[] = { 0x12,0x09,0x0a,0x07,0x2a,0x05,0x1d, 0x00,0x00,0xfa,0x44 };   // literal 2000.0f
+// clang-format on
+// out needs n + 64 bytes. Returns the new size (n + 1), 0 if it is not the expected layout (or already changed).
+inline u32 patchCommon1607(const u8 *b, u32 n, u8 *out) {
+  u32 s, e;
+  if (!stateRange(b, n, kState1607, sizeof kState1607, s, e))
+    return 0;
+  u32 w = findOnce(b + s, e - s, kSlot1607, sizeof kSlot1607),
+      p = findOnce(b + s, e - s, kPanel1607, sizeof kPanel1607);
+  if (!w || !p)
+    return 0;
+  Rep r = { s + p - 1 + 10, 10, kPanelNew1607, sizeof kPanelNew1607 };      // the smallScreenW ref
+  u32 m = rewrite(b, n, 0, &r, 1, out);
+  if (m != n + sizeof kPanelNew1607 - 10)
+    return 0;
+  u32 wo = s + w - 1 + 17;                                                  // the 900.0f operand
+  if (wo > s + p - 1)                                                       // after the panel? then its offset moved
+    return 0;
+  if (out[wo] != 0x00 || out[wo + 2] != 0x61 || out[wo + 3] != 0x44)        // still 900.0f
+    return 0;
+  memcpy(out + wo, kWide1607, 4);
+  return m;
 }
 
 }  // namespace pbw
