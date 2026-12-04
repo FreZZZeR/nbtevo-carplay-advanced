@@ -218,6 +218,14 @@ class RouteSession(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(path.exists(), 'route survived the end of its mm-ipod session')
 
+    def test_duplicate_guidance_keeps_the_published_snapshot(self):
+        p = self.start()
+        session = self.pps.readlink()
+        before = Path(session).readlink()
+        self.msg(p, 0x5201, update(idx=1, metres=60, text='60 m'))
+        self.assertEqual(self.pps.readlink(), session)
+        self.assertEqual(Path(session).readlink(), before)
+
     def test_disconnect_clears_route_even_after_sigkill(self):
         p = self.start()
         self.assertIn('dist_to_maneuver:n:60', self.pps.read_text())

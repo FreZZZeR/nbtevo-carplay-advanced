@@ -12,7 +12,6 @@
 F=/var/iap/pps/routeguidance
 typeset -i from=${1:-300} step=${2:-20} ms=${3:-1000} type=${4:-2} angle=${5:-90} d secs
 secs=ms/1000; [ $secs -lt 1 ] && secs=1
-mkdir -p /var/iap/pps
 d=from
 while [ $d -ge 0 ]; do
   {
@@ -25,7 +24,8 @@ while [ $d -ge 0 ]; do
     echo "maneuver_exit_angle:n:$angle"
     echo "maneuver_driving_side:n:0"
     echo "maneuver_road::Test Road"
-  } > $F.tmp && mv $F.tmp $F
+  } > $F.tmp
+  mv -f $F.tmp $F
   echo "$d m"
   [ $d -eq 0 ] && break
   sleep $secs
