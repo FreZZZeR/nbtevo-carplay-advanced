@@ -218,6 +218,36 @@ class RouteSession(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(path.exists(), 'route survived the end of its mm-ipod session')
 
+    def test_wrappers_create_fresh_directory_before_session_claim(self):
+        from test_wrappers import SH, installer_wrapper, plugin_wrapper, route_guidance_pre
+        plugin = plugin_wrapper('route guidance: mm-ipod', '/var/opt/hmi/data/rw/Plugins/CarPlayMenu/librghook.so',
+                                route_guidance_pre(), '/var/opt/hmi/data/rw/carplaymenu/bin/mm-ipod',
+                                '/opt/conn/bin/carplay/mm-ipod')
+        original = self.variants['plain']
+        for label, text in [('plugin', plugin), ('installer', installer_wrapper())]:
+            with self.subTest(wrapper=label):
+                fresh = Path(self.tmp.name) / label
+                binary = fresh / 'rw/carplaymenu/bin/mm-ipod'
+                binary.parent.mkdir(parents=True)
+                shutil.copy2(original, binary)
+                self.pps = fresh / 'iap/pps/routeguidance'
+                self.assertFalse(self.pps.parent.exists())
+                wrapper = fresh / 'wrapper'
+                wrapper.write_text(text.replace('#!/bin/ksh', '#!' + SH)
+                                   .replace('/var/opt/hmi/data/rw', str(fresh / 'rw'))
+                                   .replace('/var/iap', str(fresh / 'iap')))
+                wrapper.chmod(0o755)
+                self.variants['plain'] = wrapper
+                try:
+                    p = self.start()
+                    self.assertTrue(self.pps.is_symlink(), 'initial claim needs the wrapper-created PPS directory')
+                    self.assertIn('dist_to_maneuver:n:60', self.pps.read_text())
+                    p.kill()
+                    p.wait()
+                    self.wait_removed(self.pps)
+                finally:
+                    self.variants['plain'] = original
+
     def test_duplicate_guidance_keeps_the_published_snapshot(self):
         p = self.start()
         session = self.pps.readlink()

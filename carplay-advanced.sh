@@ -2044,7 +2044,7 @@ if [ "$ACTION" = install ] && [ "$MODE" = hud ]; then
 #!/bin/ksh
 # CarPlayMenu: route guidance: mm-ipod with librghook.so (installed by carplay-advanced.sh, HUD-only)
 R=/var/opt/hmi/data/rw; [ -d $R ] || R=/fs/sda1/opt/hmi/data/ID5
-[ -d /var/iap ] || mkdir -p /var/iap
+[ -d /var/iap/pps ] || mkdir -p /var/iap/pps
 L=$R/Plugins/CarPlayMenu/librghook.so
 B=$R/carplaymenu/bin/mm-ipod
 [ -x $B ] || B=/fs/sda0/opt/conn/bin/carplay/mm-ipod

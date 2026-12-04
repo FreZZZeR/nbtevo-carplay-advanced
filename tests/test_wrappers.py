@@ -35,6 +35,11 @@ def plugin_wrapper(label, preload, pre, bin_, sys_):
     return out
 
 
+def route_guidance_pre():
+    src = (ROOT / 'src' / 'cpm.cpp').read_text()
+    return c_strings(src, 'const Shadow kRouteGuidanceShadow = {', '"route guidance: mm-ipod"')
+
+
 def installer_wrapper():
     s = (ROOT / 'carplay-advanced.sh').read_text()
     body = s[s.index('cat > "$BACKUP/staged-settings/mm-ipod" <<\'WRAP\'\n'):]
@@ -86,13 +91,14 @@ class Wrappers(unittest.TestCase):
 
     def test_plugin_mm_ipod_wrapper(self):
         text = plugin_wrapper('route guidance: mm-ipod', '/var/opt/hmi/data/rw/Plugins/CarPlayMenu/librghook.so',
-                              '[ -d /var/iap ] || mkdir -p /var/iap\n', '/var/opt/hmi/data/rw/carplaymenu/bin/mm-ipod',
+                              route_guidance_pre(), '/var/opt/hmi/data/rw/carplaymenu/bin/mm-ipod',
                               '/opt/conn/bin/carplay/mm-ipod')
         self.assertTrue(text.startswith('#!/bin/ksh\n# CarPlayMenu: route guidance: mm-ipod with '), text)
-        self.assertNotIn('/var/iap/pps', text)
+        self.assertIn('/var/iap/pps', text)
         self.cases(text, self.rw / 'Plugins/CarPlayMenu/librghook.so', self.rw / 'carplaymenu/bin/mm-ipod',
                    self.disk / 'opt/conn/bin/carplay/mm-ipod')
-        self.assertTrue((self.d / 'iap').is_dir())                                    # rghook.log's folder
+        self.assertTrue((self.d / 'iap/pps').is_dir())
+        self.assertTrue((self.d / 'iap/pps').is_dir())                                # the session alias's parent
 
     def test_plugin_connectivity_wrapper(self):
         text = plugin_wrapper('touchpad pinch: Connectivity', '/var/opt/hmi/data/rw/Plugins/CarPlayMenu/libcppinch.so', '',
@@ -103,9 +109,10 @@ class Wrappers(unittest.TestCase):
     def test_installer_hud_only_wrapper(self):
         text = installer_wrapper()
         self.assertTrue(text.startswith('#!/bin/ksh\n# CarPlayMenu: route guidance: mm-ipod with librghook.so'), text)
-        self.assertNotIn('/var/iap/pps', text)
+        self.assertIn('/var/iap/pps', text)
         self.cases(text, self.rw / 'Plugins/CarPlayMenu/librghook.so', self.rw / 'carplaymenu/bin/mm-ipod',
                    self.disk / 'opt/conn/bin/carplay/mm-ipod')
+        self.assertTrue((self.d / 'iap/pps').is_dir())
 
     def test_copy_is_atomic_and_checked(self):
         src = (ROOT / 'src' / 'cpm.cpp').read_text()

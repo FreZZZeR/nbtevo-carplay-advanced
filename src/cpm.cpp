@@ -1537,7 +1537,7 @@ struct Shadow {
   const char *sys, *bin, *wrap, *preload, *pre, *label;
 };
 const Shadow kRouteGuidanceShadow = {
-  kMmipod, kMmipodBin, kMmipodWrap, kRghook, "[ -d /var/iap ] || mkdir -p /var/iap\n", "route guidance: mm-ipod"
+  kMmipod, kMmipodBin, kMmipodWrap, kRghook, "[ -d /var/iap/pps ] || mkdir -p /var/iap/pps\n", "route guidance: mm-ipod"
 };
 // "Remap iDrive touch panel", two-finger pinch: libcppinch.so (src/pinch.c) in Connectivity replaces CarPlay's touchpad HID
 // with a two-finger one; the second finger comes from the file touchHook writes (kPad).
