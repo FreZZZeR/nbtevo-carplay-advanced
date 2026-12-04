@@ -154,7 +154,7 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
   there (`[ -f $L ]`), and the original from the disk (`/fs/sda0` + the system path, not through the link) if the copy is not
   executable. The plugin's copy (`copyFile`) is written as `<copy>.tmp`, checked against the original's size and renamed into place,
   and made again whenever its size is not the original's (a copy cut by a power cut, or one from before a software update, used to
-  stay forever: only a missing copy was copied). The mm-ipod wrapper makes `/var/iap` (rghook.log's folder) only when it is missing,
+  stay forever: only a missing copy was copied). The mm-ipod wrapper makes `/var/iap/pps` (the session alias's parent, also creating rghook.log's `/var/iap`) only when it is missing,
   without a `mkdir` process at every session. `tests/test_wrappers.py` runs both wrappers and the installer's with each file missing.
 - Processes talk to each other through small files in `/dev/shmem` (see [Files on the head unit](#files-on-the-head-unit)).
 

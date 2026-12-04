@@ -97,7 +97,6 @@ class Wrappers(unittest.TestCase):
         self.assertIn('/var/iap/pps', text)
         self.cases(text, self.rw / 'Plugins/CarPlayMenu/librghook.so', self.rw / 'carplaymenu/bin/mm-ipod',
                    self.disk / 'opt/conn/bin/carplay/mm-ipod')
-        self.assertTrue((self.d / 'iap/pps').is_dir())
         self.assertTrue((self.d / 'iap/pps').is_dir())                                # the session alias's parent
 
     def test_plugin_connectivity_wrapper(self):
