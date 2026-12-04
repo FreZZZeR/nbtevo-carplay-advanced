@@ -97,7 +97,8 @@ class MenuCarType(unittest.TestCase):
         for f in ('CarPlayMenu.xml', 'CarPlayMenu-hud.xml'):
             app = app_of(ROOT / 'plugin' / f)
             rows = [(c.tag, c.get('action')) for c in app.find("hmiStates/hmiState[@id='81']/components")]
-            self.assertEqual(rows, [('button', '92'), ('checkbox', '84'), ('checkbox', '88'), ('checkbox', '108')], f)
+            self.assertEqual(rows, [('button', '92'), ('checkbox', '84'), ('checkbox', '88'),
+                                    ('button', '160'), ('checkbox', '108')], f)
 
     def test_hud_reads_the_same_words(self):
         hud = (ROOT / 'src' / 'hud.h').read_text()
